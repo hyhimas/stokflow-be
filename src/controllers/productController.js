@@ -1,5 +1,6 @@
 const { v4: uuidv4 } = require('uuid');
 const prisma = require('../config/prisma');
+const { serializeProduct } = require('../utils/serializers');
 
 const getProducts = async (req, res, next) => {
   try {
@@ -80,7 +81,7 @@ const getProducts = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      data: products,
+      data: products.map(serializeProduct),
       meta: {
         total,
         page,
@@ -137,17 +138,15 @@ const getProductById = async (req, res, next) => {
       transaction_number: item.transaction.transactionNumber,
       type: item.transaction.type,
       quantity: item.quantity,
-      unit_cost_snapshot: item.unitCostSnapshot,
+      unit_cost_snapshot: Number(item.unitCostSnapshot),
       transaction_at: item.transaction.transactionAt,
       notes: item.transaction.notes,
     }));
 
-    const { transactionItems, ...productData } = product;
-
     return res.status(200).json({
       success: true,
       data: {
-        ...productData,
+        ...serializeProduct(product),
         recent_mutation_history: mutationHistory,
       },
     });
@@ -197,10 +196,18 @@ const createProduct = async (req, res, next) => {
     });
 
     if (existingProduct) {
+      if (existingProduct.businessId !== businessId) {
+        return res.status(409).json({
+          success: false,
+          message: 'ID produk sudah digunakan.',
+          errors: ['Product ID conflict'],
+        });
+      }
+
       return res.status(200).json({
         success: true,
         message: 'Produk sudah tersimpan sebelumnya (idempotent).',
-        data: existingProduct,
+        data: serializeProduct(existingProduct),
       });
     }
 
@@ -221,7 +228,7 @@ const createProduct = async (req, res, next) => {
     return res.status(201).json({
       success: true,
       message: 'Produk berhasil ditambahkan.',
-      data: product,
+      data: serializeProduct(product),
     });
   } catch (error) {
     next(error);
@@ -299,7 +306,7 @@ const updateProduct = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       message: 'Informasi produk berhasil diperbarui.',
-      data: updatedProduct,
+      data: serializeProduct(updatedProduct),
     });
   } catch (error) {
     next(error);
@@ -334,7 +341,7 @@ const archiveProduct = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       message: 'Produk berhasil diarsipkan (soft delete). Riwayat transaksi tetap utuh.',
-      data: archivedProduct,
+      data: serializeProduct(archivedProduct),
     });
   } catch (error) {
     next(error);

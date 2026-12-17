@@ -7,11 +7,11 @@ const syncPushSchema = z.object({
         id: z.string().uuid('Format ID produk harus berupa UUID v4'),
         sku_barcode: z.string().max(100).optional().nullable(),
         name: z.string().min(1, 'Nama produk wajib diisi').max(255),
-        unit: z.string().min(1).default('pcs'),
-        cost_price: z.coerce.number().min(0).default(0),
-        selling_price: z.coerce.number().min(0).default(0),
-        current_stock: z.coerce.number().int().min(0).default(0),
-        status: z.enum(['ACTIVE', 'ARCHIVED']).default('ACTIVE'),
+        unit: z.string().min(1).optional(),
+        cost_price: z.coerce.number().min(0).optional(),
+        selling_price: z.coerce.number().min(0).optional(),
+        current_stock: z.coerce.number().int().min(0).optional(),
+        status: z.enum(['ACTIVE', 'ARCHIVED']).optional(),
       })
     )
     .default([]),
@@ -45,6 +45,8 @@ const syncPullQuerySchema = z.object({
     .string()
     .refine((val) => !isNaN(Date.parse(val)), { message: 'Format last_synced_at tidak valid' })
     .optional(),
+  cursor: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
 module.exports = {

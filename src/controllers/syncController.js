@@ -1,15 +1,70 @@
 const { v4: uuidv4 } = require('uuid');
 const prisma = require('../config/prisma');
+const { serializeProduct, serializeTransaction } = require('../utils/serializers');
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const decodeSyncCursor = (cursorStr) => {
+  if (!cursorStr) {
+    return { p: null, t: null, pDone: false, tDone: false };
+  }
+
+  try {
+    const raw = Buffer.from(cursorStr, 'base64url').toString('utf8');
+    const parsed = JSON.parse(raw);
+
+    if (typeof parsed !== 'object' || parsed === null) {
+      throw new Error('Invalid cursor object');
+    }
+
+    const p = parsed.p ?? null;
+    const t = parsed.t ?? null;
+    if (p !== null && (typeof p !== 'string' || !UUID_REGEX.test(p))) {
+      throw new Error('Invalid product cursor');
+    }
+    if (t !== null && (typeof t !== 'string' || !UUID_REGEX.test(t))) {
+      throw new Error('Invalid transaction cursor');
+    }
+
+    return {
+      p,
+      t,
+      pDone: Boolean(parsed.pDone),
+      tDone: Boolean(parsed.tDone),
+    };
+  } catch {
+    const err = new Error('Format parameter cursor tidak valid.');
+    err.statusCode = 400;
+    err.errors = ['Invalid sync cursor'];
+    throw err;
+  }
+};
+
+const encodeSyncCursor = ({ p, t, pDone, tDone }) => {
+  return Buffer.from(JSON.stringify({ p, t, pDone, tDone }), 'utf8').toString('base64url');
+};
+
+const sanitizeSyncErrorReason = (err) => {
+  if (!err) return 'Gagal memproses item.';
+  if (err.code === 'P2002') return 'Data duplikat (konflik unique constraint).';
+  if (err.code === 'P2003') return 'Referensi data terkait tidak ditemukan.';
+  if (err.code === 'P2025') return 'Data tidak ditemukan.';
+  if (typeof err.name === 'string' && err.name.startsWith('Prisma')) {
+    return 'Format data tidak valid untuk disimpan ke database.';
+  }
+  return err.message || 'Gagal memproses item.';
+};
 
 const pullSync = async (req, res, next) => {
   try {
     const businessId = req.user.businessId;
-    const { last_synced_at } = req.query;
+    const { last_synced_at, cursor, limit } = req.validatedQuery;
 
+    const decodedCursor = decodeSyncCursor(cursor);
     const serverTime = new Date().toISOString();
 
-    let productWhere = { businessId };
-    let transactionWhere = { businessId };
+    const productWhere = { businessId };
+    const transactionWhere = { businessId };
 
     if (last_synced_at) {
       const sinceDate = new Date(last_synced_at);
@@ -17,39 +72,66 @@ const pullSync = async (req, res, next) => {
       transactionWhere.createdAt = { gte: sinceDate };
     }
 
-    const [products, transactions] = await Promise.all([
-      prisma.product.findMany({
-        where: productWhere,
-        orderBy: { updatedAt: 'desc' },
-      }),
-      prisma.stockTransaction.findMany({
-        where: transactionWhere,
-        orderBy: { transactionAt: 'desc' },
-        take: last_synced_at ? undefined : 100, // Jika initial sync, batasi 100 transaksi terbaru
-        include: {
-          creator: {
-            select: { id: true, name: true, email: true },
-          },
-          business: {
-            select: { id: true, code: true, name: true },
-          },
-          items: {
+    const [rawProducts, rawTransactions] = await Promise.all([
+      decodedCursor.pDone
+        ? Promise.resolve([])
+        : prisma.product.findMany({
+            where: productWhere,
+            orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }],
+            take: limit + 1,
+            ...(decodedCursor.p ? { cursor: { id: decodedCursor.p }, skip: 1 } : {}),
+          }),
+      decodedCursor.tDone
+        ? Promise.resolve([])
+        : prisma.stockTransaction.findMany({
+            where: transactionWhere,
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            take: limit + 1,
+            ...(decodedCursor.t ? { cursor: { id: decodedCursor.t }, skip: 1 } : {}),
             include: {
-              product: {
-                select: { id: true, name: true, skuBarcode: true, unit: true },
+              creator: {
+                select: { id: true, name: true, email: true },
+              },
+              business: {
+                select: { id: true, code: true, name: true },
+              },
+              items: {
+                include: {
+                  product: {
+                    select: { id: true, name: true, skuBarcode: true, unit: true },
+                  },
+                },
               },
             },
-          },
-        },
-      }),
+          }),
     ]);
+
+    const pHasMore = rawProducts.length > limit;
+    const productsSlice = pHasMore ? rawProducts.slice(0, limit) : rawProducts;
+    const nextPCursor = pHasMore ? productsSlice[productsSlice.length - 1].id : null;
+
+    const tHasMore = rawTransactions.length > limit;
+    const transactionsSlice = tHasMore ? rawTransactions.slice(0, limit) : rawTransactions;
+    const nextTCursor = tHasMore ? transactionsSlice[transactionsSlice.length - 1].id : null;
+
+    const hasMore = pHasMore || tHasMore;
+    const nextCursor = hasMore
+      ? encodeSyncCursor({
+          p: nextPCursor,
+          t: nextTCursor,
+          pDone: !pHasMore,
+          tDone: !tHasMore,
+        })
+      : null;
 
     return res.status(200).json({
       success: true,
       data: {
         server_time: serverTime,
-        products,
-        transactions,
+        products: productsSlice.map(serializeProduct),
+        transactions: transactionsSlice.map(serializeTransaction),
+        cursor: nextCursor,
+        has_more: hasMore,
       },
     });
   } catch (error) {
@@ -67,10 +149,31 @@ const pushSync = async (req, res, next) => {
     const syncedTransactionIds = [];
     const failedItems = [];
 
-    // 1. Proses Sinkronisasi Produk (Idempotent Upsert)
+    // 1. Proses Sinkronisasi Produk (Idempotent Upsert — JANGAN sentuh currentStock saat update)
     for (const prod of products) {
       try {
-        const cleanBarcode = prod.sku_barcode && prod.sku_barcode.trim() !== '' ? prod.sku_barcode.trim() : null;
+        const cleanBarcode =
+          prod.sku_barcode !== undefined
+            ? prod.sku_barcode && prod.sku_barcode.trim() !== ''
+              ? prod.sku_barcode.trim()
+              : null
+            : undefined;
+
+        // Pastikan ID produk tidak dimiliki oleh bisnis lain
+        const existingById = await prisma.product.findUnique({
+          where: { id: prod.id },
+          select: { id: true, businessId: true },
+        });
+
+        if (existingById && existingById.businessId !== businessId) {
+          failedItems.push({
+            id: prod.id,
+            entity: 'product',
+            name: prod.name,
+            reason: 'Produk tidak ditemukan pada bisnis Anda.',
+          });
+          continue;
+        }
 
         // Cek duplikasi barcode terhadap produk lain yang aktif
         if (cleanBarcode) {
@@ -94,29 +197,31 @@ const pushSync = async (req, res, next) => {
           }
         }
 
-        // Upsert produk
+        // Build update payload tanpa pernah menyentuh currentStock
+        // (stok hanya boleh berubah lewat transaksi STOCK_IN / STOCK_OUT)
+        const updateData = {
+          name: prod.name.trim(),
+        };
+        if (cleanBarcode !== undefined) updateData.skuBarcode = cleanBarcode;
+        if (prod.unit !== undefined) updateData.unit = prod.unit.trim();
+        if (prod.cost_price !== undefined) updateData.costPrice = prod.cost_price;
+        if (prod.selling_price !== undefined) updateData.sellingPrice = prod.selling_price;
+        if (prod.status !== undefined) updateData.status = prod.status;
+
         await prisma.product.upsert({
           where: { id: prod.id },
           create: {
             id: prod.id,
             businessId,
-            skuBarcode: cleanBarcode,
+            skuBarcode: cleanBarcode !== undefined ? cleanBarcode : null,
             name: prod.name.trim(),
             unit: prod.unit ? prod.unit.trim() : 'pcs',
-            costPrice: prod.cost_price || 0,
-            sellingPrice: prod.selling_price || 0,
-            currentStock: prod.current_stock || 0,
+            costPrice: prod.cost_price ?? 0,
+            sellingPrice: prod.selling_price ?? 0,
+            currentStock: prod.current_stock ?? 0,
             status: prod.status || 'ACTIVE',
           },
-          update: {
-            skuBarcode: cleanBarcode,
-            name: prod.name.trim(),
-            unit: prod.unit ? prod.unit.trim() : 'pcs',
-            costPrice: prod.cost_price,
-            sellingPrice: prod.selling_price,
-            currentStock: prod.current_stock,
-            status: prod.status,
-          },
+          update: updateData,
         });
 
         syncedProductIds.push(prod.id);
@@ -125,7 +230,7 @@ const pushSync = async (req, res, next) => {
           id: prod.id,
           entity: 'product',
           name: prod.name,
-          reason: err.message,
+          reason: sanitizeSyncErrorReason(err),
         });
       }
     }
@@ -136,9 +241,18 @@ const pushSync = async (req, res, next) => {
         // Cek apakah transaksi sudah pernah tersimpan (idempotent key via UUID)
         const existingTx = await prisma.stockTransaction.findUnique({
           where: { id: txData.id },
+          select: { id: true, businessId: true },
         });
 
         if (existingTx) {
+          if (existingTx.businessId !== businessId) {
+            failedItems.push({
+              id: txData.id,
+              entity: 'transaction',
+              reason: 'ID transaksi konflik dengan bisnis lain.',
+            });
+            continue;
+          }
           syncedTransactionIds.push(txData.id);
           continue;
         }
@@ -166,7 +280,7 @@ const pushSync = async (req, res, next) => {
           }
 
           // Validasi produk
-          const productIds = txData.items.map((i) => i.product_id);
+          const productIds = [...new Set(txData.items.map((i) => i.product_id))];
           const prods = await tx.product.findMany({
             where: {
               id: { in: productIds },
@@ -180,13 +294,21 @@ const pushSync = async (req, res, next) => {
 
           const prodMap = new Map(prods.map((p) => [p.id, p]));
 
-          // Validasi anti-stok minus jika STOCK_OUT
+          // Validasi anti-stok minus jika STOCK_OUT (akumulasi per product_id)
           if (txData.type === 'STOCK_OUT') {
+            const requestedByProduct = new Map();
             for (const item of txData.items) {
-              const p = prodMap.get(item.product_id);
-              if (p.currentStock < item.quantity) {
+              requestedByProduct.set(
+                item.product_id,
+                (requestedByProduct.get(item.product_id) || 0) + item.quantity
+              );
+            }
+
+            for (const [prodId, totalRequested] of requestedByProduct.entries()) {
+              const p = prodMap.get(prodId);
+              if (p.currentStock < totalRequested) {
                 throw new Error(
-                  `Stok tidak mencukupi untuk '${p.name}'. Stok tersedia: ${p.currentStock} ${p.unit}, diminta keluar: ${item.quantity} ${p.unit}.`
+                  `Stok tidak mencukupi untuk '${p.name}'. Stok tersedia: ${p.currentStock} ${p.unit}, diminta keluar: ${totalRequested} ${p.unit}.`
                 );
               }
             }
@@ -239,7 +361,7 @@ const pushSync = async (req, res, next) => {
         failedItems.push({
           id: txData.id,
           entity: 'transaction',
-          reason: err.message,
+          reason: sanitizeSyncErrorReason(err),
         });
       }
     }

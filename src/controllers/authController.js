@@ -1,6 +1,7 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const prisma = require('../config/prisma');
+const { serializeUser, serializeBusiness } = require('../utils/serializers');
 
 const generateToken = (payload) => {
   const secret = process.env.JWT_SECRET || 'stokflow-super-secret-production-key-2026';
@@ -112,24 +113,8 @@ const register = async (req, res, next) => {
       message: 'Registrasi pemilik usaha dan profil bisnis berhasil.',
       data: {
         token,
-        user: {
-          id: result.user.id,
-          name: result.user.name,
-          email: result.user.email,
-          phone: result.user.phone,
-          role: result.user.role,
-          status: result.user.status,
-          created_at: result.user.createdAt,
-        },
-        business: {
-          id: result.business.id,
-          code: result.business.code,
-          name: result.business.name,
-          business_type: result.business.businessType,
-          address: result.business.address,
-          status: result.business.status,
-          created_at: result.business.createdAt,
-        },
+        user: serializeUser(result.user),
+        business: serializeBusiness(result.business),
       },
     });
   } catch (error) {
@@ -191,7 +176,7 @@ const login = async (req, res, next) => {
     }
 
     // Update lastLoginAt
-    await prisma.user.update({
+    const updatedUser = await prisma.user.update({
       where: { id: user.id },
       data: { lastLoginAt: new Date() },
     });
@@ -210,23 +195,8 @@ const login = async (req, res, next) => {
       message: 'Login berhasil.',
       data: {
         token,
-        user: {
-          id: user.id,
-          name: user.name,
-          email: user.email,
-          phone: user.phone,
-          role: user.role,
-          status: user.status,
-          last_login_at: new Date(),
-        },
-        business: {
-          id: user.business.id,
-          code: user.business.code,
-          name: user.business.name,
-          business_type: user.business.businessType,
-          address: user.business.address,
-          status: user.business.status,
-        },
+        user: serializeUser(updatedUser),
+        business: serializeBusiness(user.business),
       },
     });
   } catch (error) {
@@ -257,25 +227,8 @@ const getMe = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       data: {
-        user: {
-          id: user.id,
-          name: user.name,
-          email: user.email,
-          phone: user.phone,
-          role: user.role,
-          status: user.status,
-          last_login_at: user.lastLoginAt,
-          created_at: user.createdAt,
-        },
-        business: {
-          id: user.business.id,
-          code: user.business.code,
-          name: user.business.name,
-          business_type: user.business.businessType,
-          address: user.business.address,
-          status: user.business.status,
-          created_at: user.business.createdAt,
-        },
+        user: serializeUser(user),
+        business: serializeBusiness(user.business),
         summary: {
           total_active_sku: stats._count.id || 0,
           total_stock_units: stats._sum.currentStock || 0,

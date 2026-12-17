@@ -1,5 +1,6 @@
 const { v4: uuidv4 } = require('uuid');
 const prisma = require('../config/prisma');
+const { serializeTransaction } = require('../utils/serializers');
 
 const generateTransactionNumber = async (tx, businessId, businessCode) => {
   const currentYear = new Date().getFullYear();
@@ -53,7 +54,6 @@ const getTransactions = async (req, res, next) => {
       }
       if (end_date) {
         const endDateObj = new Date(end_date);
-        // Jika hanya YYYY-MM-DD, set ke akhir hari
         if (end_date.length === 10) {
           endDateObj.setHours(23, 59, 59, 999);
         }
@@ -143,7 +143,7 @@ const getTransactions = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      data: transactions,
+      data: transactions.map(serializeTransaction),
       meta: {
         total,
         page,
@@ -215,7 +215,7 @@ const getTransactionById = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       data: {
-        ...transaction,
+        ...serializeTransaction(transaction),
         total_items_count: transaction.items.length,
         total_quantity: totalQuantity,
       },
@@ -257,10 +257,18 @@ const createTransaction = async (req, res, next) => {
     });
 
     if (existingTransaction) {
+      if (existingTransaction.businessId !== businessId) {
+        return res.status(409).json({
+          success: false,
+          message: 'ID transaksi sudah digunakan.',
+          errors: ['Transaction ID conflict'],
+        });
+      }
+
       return res.status(200).json({
         success: true,
         message: 'Transaksi sudah pernah tersimpan (idempotent).',
-        data: existingTransaction,
+        data: serializeTransaction(existingTransaction),
       });
     }
 
@@ -293,7 +301,7 @@ const createTransaction = async (req, res, next) => {
       }
 
       // 2. Kumpulkan semua produk dan validasi kepemilikan bisnis
-      const productIds = items.map((i) => i.product_id);
+      const productIds = [...new Set(items.map((i) => i.product_id))];
       const products = await tx.product.findMany({
         where: {
           id: { in: productIds },
@@ -313,17 +321,25 @@ const createTransaction = async (req, res, next) => {
 
       const productMap = new Map(products.map((p) => [p.id, p]));
 
-      // 3. FR-14: Validasi stok minus jika type === STOCK_OUT
+      // 3. FR-14: Validasi stok minus jika type === STOCK_OUT (akumulasi per product_id)
       if (type === 'STOCK_OUT') {
-        const insufficientProducts = [];
+        const requestedByProduct = new Map();
         for (const item of items) {
-          const prod = productMap.get(item.product_id);
-          if (prod.currentStock < item.quantity) {
+          requestedByProduct.set(
+            item.product_id,
+            (requestedByProduct.get(item.product_id) || 0) + item.quantity
+          );
+        }
+
+        const insufficientProducts = [];
+        for (const [prodId, totalRequested] of requestedByProduct.entries()) {
+          const prod = productMap.get(prodId);
+          if (prod.currentStock < totalRequested) {
             insufficientProducts.push({
               product_id: prod.id,
               name: prod.name,
               available_stock: prod.currentStock,
-              requested_quantity: item.quantity,
+              requested_quantity: totalRequested,
               unit: prod.unit,
             });
           }
@@ -399,7 +415,7 @@ const createTransaction = async (req, res, next) => {
         });
       }
 
-      return {
+      return serializeTransaction({
         ...transactionRecord,
         creator: {
           id: req.user.id,
@@ -413,7 +429,7 @@ const createTransaction = async (req, res, next) => {
           name: req.user.business.name,
         },
         items: createdItems,
-      };
+      });
     });
 
     return res.status(201).json({

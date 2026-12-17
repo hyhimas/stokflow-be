@@ -2,7 +2,8 @@ const express = require('express');
 const router = express.Router();
 const transactionController = require('../controllers/transactionController');
 const { authenticateJWT, authorizeRoles } = require('../middlewares/auth');
-const { validateBody, validateQuery } = require('../middlewares/validate');
+const { validateBody, validateQuery, validateParams } = require('../middlewares/validate');
+const { uuidParamSchema } = require('../validators/commonValidator');
 const {
   createTransactionSchema,
   getTransactionsQuerySchema,
@@ -18,6 +19,7 @@ router.get(
 router.get(
   '/:id',
   authenticateJWT,
+  validateParams(uuidParamSchema),
   transactionController.getTransactionById
 );
 

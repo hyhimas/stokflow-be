@@ -158,6 +158,12 @@ components:
         id:
           type: string
           format: uuid
+        business_id:
+          type: string
+          format: uuid
+        transaction_id:
+          type: string
+          format: uuid
         product_id:
           type: string
           format: uuid
@@ -167,6 +173,9 @@ components:
         unit_cost_snapshot:
           type: number
           example: 8500
+        created_at:
+          type: string
+          format: date-time
         product:
           type: object
           properties:
@@ -313,6 +322,8 @@ paths:
           description: Validasi input gagal
         409:
           description: Kode bisnis, email, atau no HP sudah terdaftar
+        429:
+          description: Terlalu banyak percobaan registrasi (Rate limit)
 
   /api/auth/login:
     post:
@@ -342,6 +353,8 @@ paths:
           description: Identitas atau kata sandi salah
         403:
           description: Akun pengguna atau layanan bisnis nonaktif
+        429:
+          description: Terlalu banyak percobaan login (Rate limit)
 
   /api/auth/me:
     get:
@@ -502,6 +515,8 @@ paths:
       responses:
         200:
           description: Detail produk ditemukan
+        400:
+          description: Format parameter ID bukan UUID v4 valid
         404:
           description: Produk tidak ditemukan
 
@@ -543,6 +558,8 @@ paths:
       responses:
         200:
           description: Informasi produk berhasil diubah
+        400:
+          description: Format ID bukan UUID v4 atau validasi input gagal
         404:
           description: Produk tidak ditemukan
         409:
@@ -565,6 +582,10 @@ paths:
       responses:
         200:
           description: Produk berhasil diarsipkan
+        400:
+          description: Format parameter ID bukan UUID v4 valid
+        404:
+          description: Produk tidak ditemukan
 
   /api/transactions:
     get:
@@ -717,13 +738,17 @@ paths:
       responses:
         200:
           description: Transaksi ditemukan
+        400:
+          description: Format parameter ID bukan UUID v4 valid
         404:
           description: Transaksi tidak ditemukan
 
   /api/sync/pull:
     get:
       summary: Unduh Data Terbaru Cloud ke Penyimpanan Lokal HP (FR-18, FR-20)
-      description: Mengambil seluruh master produk dan transaksi terbaru sejak timestamp sinkronisasi terakhir.
+      description: >
+        Mengambil master produk dan transaksi terbaru secara bertahap menggunakan cursor pagination
+        (cursor + has_more) agar aman terhadap batas payload dan timeout serverless Vercel.
       tags: [Sync]
       security:
         - BearerAuth: []
@@ -734,14 +759,60 @@ paths:
             type: string
             format: date-time
           description: Waktu sinkronisasi terakhir di HP (kosongkan saat initial pull)
+        - in: query
+          name: cursor
+          schema:
+            type: string
+          description: Cursor halaman berikutnya dari respons pull sebelumnya (kosongkan pada panggilan pertama)
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+          description: Jumlah maksimal data per entitas (produk/transaksi) per halaman pull
       responses:
         200:
           description: Data berhasil ditarik
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      server_time:
+                        type: string
+                        format: date-time
+                      products:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Product'
+                      transactions:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/StockTransaction'
+                      cursor:
+                        type: string
+                        nullable: true
+                        example: eyJwIjpudWxsLCJ0IjoiOWEzLi4uIn0
+                      has_more:
+                        type: boolean
+                        example: false
+        400:
+          description: Parameter last_synced_at, cursor, atau limit tidak valid
 
   /api/sync/push:
     post:
       summary: Unggah Antrean Data Offline ke Cloud (FR-18, FR-19, FR-20)
-      description: Mengirim antrean produk dan transaksi berstatus PENDING dari SQLite/Drift saat HP kembali online.
+      description: >
+        Mengirim antrean produk dan transaksi berstatus PENDING dari SQLite/Drift saat HP kembali online.
+        Catatan: Saat memperbarui produk yang sudah ada, kolom current_stock tidak disentuh (stok hanya berubah lewat transaksi).
       tags: [Sync]
       security:
         - BearerAuth: []

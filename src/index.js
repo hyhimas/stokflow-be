@@ -16,15 +16,46 @@ const syncRoutes = require('./routes/syncRoutes');
 
 const app = express();
 
+// Trust Vercel / reverse proxy headers untuk rate limiting & IP detection
+app.set('trust proxy', 1);
+
 // 1. Security & Core Middlewares
 app.use(
   helmet({
     contentSecurityPolicy: false, // Nonaktifkan CSP agar Swagger UI CDN Cloudflare dapat dimuat tanpa error
   })
 );
+
+const defaultAllowedOrigins = [
+  'https://stokflow-be.vercel.app',
+  'http://localhost:8000',
+  'http://localhost:3000',
+];
+
+const envOrigins = (process.env.CORS_ORIGIN || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+const vercelOrigins = [
+  process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null,
+  process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : null,
+].filter(Boolean);
+
+const allowedOrigins = new Set([...defaultAllowedOrigins, ...envOrigins, ...vercelOrigins]);
+
 app.use(
   cors({
-    origin: '*',
+    origin: (origin, callback) => {
+      // Klien mobile native (Flutter, curl) tidak mengirim header Origin
+      if (!origin) {
+        return callback(null, true);
+      }
+      if (allowedOrigins.has(origin)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
   })
@@ -72,10 +103,11 @@ app.get('/health', async (req, res) => {
       timestamp: new Date().toISOString(),
     });
   } catch (error) {
+    const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
     res.status(503).json({
       success: false,
       message: 'Database connection failed',
-      error: error.message,
+      ...(isProd ? {} : { error: error.message }),
       timestamp: new Date().toISOString(),
     });
   }
@@ -99,9 +131,9 @@ app.use((req, res) => {
 // 7. Global Error Handler Middleware
 app.use(errorHandler);
 
-// 8. Server Listen (Hanya jika dijalankan langsung / bukan serverless Vercel)
+// 8. Server Listen (Hanya jika dijalankan langsung & bukan di production/Vercel)
 const PORT = process.env.PORT || 8000;
-if (process.env.NODE_ENV !== 'production' || !process.env.VERCEL) {
+if (require.main === module && process.env.NODE_ENV !== 'production') {
   app.listen(PORT, () => {
     console.log(`=======================================================`);
     console.log(`  StokFlow UMKM Backend API Server running on port ${PORT}`);
