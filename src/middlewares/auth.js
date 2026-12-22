@@ -57,7 +57,7 @@ const authenticateJWT = async (req, res, next) => {
       });
     }
 
-    if (!user.business || user.business.status !== 'ACTIVE') {
+    if (user.role !== 'SUPER_ADMIN' && (!user.business || user.business.status !== 'ACTIVE')) {
       return res.status(403).json({
         success: false,
         message: 'Layanan bisnis toko Anda berstatus nonaktif atau ditangguhkan.',

@@ -29,6 +29,10 @@ const serializeUser = (user) => {
     phone: user.phone ?? null,
     ...(user.role !== undefined ? { role: user.role } : {}),
     ...(user.status !== undefined ? { status: user.status } : {}),
+    ...(user.isVerified !== undefined ? { is_verified: user.isVerified } : {}),
+    ...(user.emailVerifiedAt !== undefined ? { email_verified_at: user.emailVerifiedAt } : {}),
+    ...(user.phoneVerifiedAt !== undefined ? { phone_verified_at: user.phoneVerifiedAt } : {}),
+    ...(user.canViewCostPrice !== undefined ? { can_view_cost_price: user.canViewCostPrice } : {}),
     ...(user.lastLoginAt !== undefined ? { last_login_at: user.lastLoginAt } : {}),
     ...(user.createdAt !== undefined ? { created_at: user.createdAt } : {}),
     ...(user.updatedAt !== undefined ? { updated_at: user.updatedAt } : {}),
@@ -41,6 +45,7 @@ const serializeProduct = (product) => {
   return {
     id: product.id,
     business_id: product.businessId,
+    category_id: product.categoryId ?? null,
     sku_barcode: product.skuBarcode ?? null,
     name: product.name,
     unit: product.unit,
@@ -48,8 +53,10 @@ const serializeProduct = (product) => {
     selling_price: Number(product.sellingPrice),
     current_stock: product.currentStock,
     status: product.status,
+    sync_status: product.syncStatus ?? 'SYNCED',
     created_at: product.createdAt,
     updated_at: product.updatedAt,
+    deleted_at: product.deletedAt ?? null,
   };
 };
 
@@ -91,7 +98,10 @@ const serializeTransaction = (transaction) => {
     notes: transaction.notes ?? null,
     created_by: transaction.createdBy,
     transaction_at: transaction.transactionAt,
+    sync_status: transaction.syncStatus ?? 'SYNCED',
     created_at: transaction.createdAt,
+    ...(transaction.updatedAt !== undefined ? { updated_at: transaction.updatedAt } : {}),
+    deleted_at: transaction.deletedAt ?? null,
     ...(transaction.creator ? { creator: serializeUser(transaction.creator) } : {}),
     ...(transaction.business ? { business: serializeBusiness(transaction.business) } : {}),
     ...(transaction.items ? { items: transaction.items.map(serializeTransactionItem) } : {}),

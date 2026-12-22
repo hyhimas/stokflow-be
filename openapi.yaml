@@ -106,6 +106,20 @@ components:
           type: string
           enum: [ACTIVE, INACTIVE]
           example: ACTIVE
+        is_verified:
+          type: boolean
+          example: false
+        email_verified_at:
+          type: string
+          format: date-time
+          nullable: true
+        phone_verified_at:
+          type: string
+          format: date-time
+          nullable: true
+        can_view_cost_price:
+          type: boolean
+          example: true
         last_login_at:
           type: string
           format: date-time
@@ -123,6 +137,10 @@ components:
         business_id:
           type: string
           format: uuid
+        category_id:
+          type: string
+          format: uuid
+          nullable: true
         sku_barcode:
           type: string
           example: "8992753123456"
@@ -145,12 +163,20 @@ components:
           type: string
           enum: [ACTIVE, ARCHIVED]
           example: ACTIVE
+        sync_status:
+          type: string
+          enum: [PENDING, SYNCED, FAILED]
+          example: SYNCED
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
+        deleted_at:
+          type: string
+          format: date-time
+          nullable: true
 
     StockTransactionItem:
       type: object
@@ -217,9 +243,20 @@ components:
         transaction_at:
           type: string
           format: date-time
+        sync_status:
+          type: string
+          enum: [PENDING, SYNCED, FAILED]
+          example: SYNCED
         created_at:
           type: string
           format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        deleted_at:
+          type: string
+          format: date-time
+          nullable: true
         creator:
           type: object
           properties:

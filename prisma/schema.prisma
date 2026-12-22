@@ -36,6 +36,22 @@ enum TransactionType {
   STOCK_OUT
 }
 
+enum SyncStatus {
+  PENDING
+  SYNCED
+  FAILED
+}
+
+enum OtpChannel {
+  EMAIL
+  PHONE
+}
+
+enum OtpPurpose {
+  REGISTER
+  RESET_PASSWORD
+}
+
 model Business {
   id                    String                 @id @default(uuid()) @db.Uuid
   code                  String                 @unique
@@ -47,36 +63,60 @@ model Business {
   updatedAt             DateTime               @updatedAt @map("updated_at")
 
   users                 User[]
+  categories            Category[]
   products              Product[]
   stockTransactions     StockTransaction[]
   stockTransactionItems StockTransactionItem[]
+  businessSequences     BusinessSequence[]
 
   @@map("businesses")
 }
 
 model User {
   id                String             @id @default(uuid()) @db.Uuid
-  businessId        String             @map("business_id") @db.Uuid
+  businessId        String?            @map("business_id") @db.Uuid
   name              String
   phone             String?            @unique
   email             String?            @unique
   passwordHash      String             @map("password_hash")
   role              UserRole           @default(OWNER)
   status            UserStatus         @default(ACTIVE)
+  isVerified        Boolean            @default(false) @map("is_verified")
+  emailVerifiedAt   DateTime?          @map("email_verified_at")
+  phoneVerifiedAt   DateTime?          @map("phone_verified_at")
+  canViewCostPrice  Boolean            @default(true) @map("can_view_cost_price")
   lastLoginAt       DateTime?          @map("last_login_at")
   createdAt         DateTime           @default(now()) @map("created_at")
   updatedAt         DateTime           @updatedAt @map("updated_at")
 
-  business          Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  business          Business?          @relation(fields: [businessId], references: [id], onDelete: Cascade)
   stockTransactions StockTransaction[]
+  otpCodes          OtpCode[]
 
   @@index([businessId])
   @@map("users")
 }
 
+model Category {
+  id         String    @id @default(uuid()) @db.Uuid
+  businessId String    @map("business_id") @db.Uuid
+  name       String
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+  deletedAt  DateTime? @map("deleted_at")
+
+  business   Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  products   Product[]
+
+  @@unique([businessId, name])
+  @@index([businessId])
+  @@map("categories")
+}
+
 model Product {
   id               String                 @id @db.Uuid
   businessId       String                 @map("business_id") @db.Uuid
+  categoryId       String?                @map("category_id") @db.Uuid
   skuBarcode       String?                @map("sku_barcode")
   name             String
   unit             String                 @default("pcs")
@@ -84,15 +124,19 @@ model Product {
   sellingPrice     Decimal                @default(0) @db.Decimal(12, 2) @map("selling_price")
   currentStock     Int                    @default(0) @map("current_stock")
   status           ProductStatus          @default(ACTIVE)
+  syncStatus       SyncStatus             @default(SYNCED) @map("sync_status")
   createdAt        DateTime               @default(now()) @map("created_at")
   updatedAt        DateTime               @updatedAt @map("updated_at")
+  deletedAt        DateTime?              @map("deleted_at")
 
   business         Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  category         Category?              @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   transactionItems StockTransactionItem[]
 
   @@unique([businessId, skuBarcode])
   @@index([businessId])
   @@index([businessId, name])
+  @@index([businessId, categoryId])
   @@map("products")
 }
 
@@ -104,7 +148,10 @@ model StockTransaction {
   notes             String?                @db.Text
   createdBy         String                 @map("created_by") @db.Uuid
   transactionAt     DateTime               @map("transaction_at")
+  syncStatus        SyncStatus             @default(SYNCED) @map("sync_status")
   createdAt         DateTime               @default(now()) @map("created_at")
+  updatedAt         DateTime               @default(now()) @updatedAt @map("updated_at")
+  deletedAt         DateTime?              @map("deleted_at")
 
   business          Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
   creator           User                   @relation(fields: [createdBy], references: [id])
@@ -116,7 +163,7 @@ model StockTransaction {
 }
 
 model StockTransactionItem {
-  id                String           @id @db.Uuid
+  id                String           @id @default(uuid()) @db.Uuid
   businessId        String           @map("business_id") @db.Uuid
   transactionId     String           @map("transaction_id") @db.Uuid
   productId         String           @map("product_id") @db.Uuid
@@ -131,4 +178,34 @@ model StockTransactionItem {
   @@index([businessId])
   @@index([transactionId])
   @@map("stock_transaction_items")
+}
+
+model OtpCode {
+  id           String     @id @default(uuid()) @db.Uuid
+  userId       String     @map("user_id") @db.Uuid
+  channel      OtpChannel
+  destination  String
+  codeHash     String     @map("code_hash")
+  purpose      OtpPurpose
+  expiresAt    DateTime   @map("expires_at")
+  usedAt       DateTime?  @map("used_at")
+  attemptCount Int        @default(0) @map("attempt_count")
+  lastSentAt   DateTime   @default(now()) @map("last_sent_at")
+  createdAt    DateTime   @default(now()) @map("created_at")
+
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose, expiresAt])
+  @@map("otp_codes")
+}
+
+model BusinessSequence {
+  businessId String   @map("business_id") @db.Uuid
+  year       Int
+  lastNumber Int      @default(0) @map("last_number")
+
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@id([businessId, year])
+  @@map("business_sequences")
 }
