@@ -34,7 +34,14 @@ const loginSchema = z.object({
   password: z.string().min(1, 'Kata sandi wajib diisi'),
 });
 
+const otpSendSchema = z.object({ destination: z.string().min(3).max(254), channel: z.enum(['EMAIL', 'PHONE']), purpose: z.enum(['REGISTER', 'RESET_PASSWORD']) });
+const otpVerifySchema = z.object({ destination: z.string().min(3).max(254), code: z.string().regex(/^\d{6}$/), purpose: z.enum(['REGISTER', 'RESET_PASSWORD']) });
+const resetPasswordSchema = otpVerifySchema.extend({ new_password: z.string().min(8).max(100) });
+
 module.exports = {
   registerSchema,
   loginSchema,
+  otpSendSchema,
+  otpVerifySchema,
+  resetPasswordSchema,
 };

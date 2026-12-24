@@ -51,7 +51,7 @@ app.use(
       if (!origin) {
         return callback(null, true);
       }
-      if (allowedOrigins.has(origin)) {
+      if (allowedOrigins.has(origin) || process.env.CORS_ALLOW_ALL === 'true') {
         return callback(null, true);
       }
       return callback(null, false);

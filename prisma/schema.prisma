@@ -58,6 +58,7 @@ model Business {
   name                  String
   businessType          String?                @map("business_type")
   address               String?                @db.Text
+  logoUrl               String?                @map("logo_url") @db.Text
   status                BusinessStatus         @default(ACTIVE)
   createdAt             DateTime               @default(now()) @map("created_at")
   updatedAt             DateTime               @updatedAt @map("updated_at")
@@ -68,6 +69,10 @@ model Business {
   stockTransactions     StockTransaction[]
   stockTransactionItems StockTransactionItem[]
   businessSequences     BusinessSequence[]
+  suppliers             Supplier[]
+  purchaseOrders        PurchaseOrder[]
+  batches               ProductBatch[]
+  auditLogs             AuditLog[]
 
   @@map("businesses")
 }
@@ -79,6 +84,7 @@ model User {
   phone             String?            @unique
   email             String?            @unique
   passwordHash      String             @map("password_hash")
+  tokenVersion      Int                @default(0) @map("token_version")
   role              UserRole           @default(OWNER)
   status            UserStatus         @default(ACTIVE)
   isVerified        Boolean            @default(false) @map("is_verified")
@@ -123,6 +129,7 @@ model Product {
   costPrice        Decimal                @default(0) @db.Decimal(12, 2) @map("cost_price")
   sellingPrice     Decimal                @default(0) @db.Decimal(12, 2) @map("selling_price")
   currentStock     Int                    @default(0) @map("current_stock")
+  minStock         Int                    @default(0) @map("min_stock")
   status           ProductStatus          @default(ACTIVE)
   syncStatus       SyncStatus             @default(SYNCED) @map("sync_status")
   createdAt        DateTime               @default(now()) @map("created_at")
@@ -132,12 +139,77 @@ model Product {
   business         Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
   category         Category?              @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   transactionItems StockTransactionItem[]
+  batches          ProductBatch[]
 
   @@unique([businessId, skuBarcode])
   @@index([businessId])
   @@index([businessId, name])
   @@index([businessId, categoryId])
   @@map("products")
+}
+
+model Supplier {
+  id String @id @db.Uuid
+  businessId String @map("business_id") @db.Uuid
+  name String
+  phone String?
+  email String?
+  address String? @db.Text
+  deletedAt DateTime? @map("deleted_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  purchaseOrders PurchaseOrder[]
+  @@index([businessId])
+  @@map("suppliers")
+}
+
+model PurchaseOrder {
+  id String @id @db.Uuid
+  businessId String @map("business_id") @db.Uuid
+  supplierId String? @map("supplier_id") @db.Uuid
+  status String @default("DRAFT")
+  total Decimal @default(0) @db.Decimal(12,2)
+  orderedAt DateTime? @map("ordered_at")
+  receivedAt DateTime? @map("received_at")
+  notes String? @db.Text
+  deletedAt DateTime? @map("deleted_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  supplier Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  @@index([businessId])
+  @@map("purchase_orders")
+}
+
+model ProductBatch {
+  id String @id @db.Uuid
+  businessId String @map("business_id") @db.Uuid
+  productId String @map("product_id") @db.Uuid
+  batchNumber String? @map("batch_number")
+  quantity Int @default(0)
+  expiresAt DateTime? @map("expires_at")
+  deletedAt DateTime? @map("deleted_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  @@index([businessId])
+  @@map("product_batches")
+}
+
+model AuditLog {
+  id String @id @db.Uuid
+  businessId String @map("business_id") @db.Uuid
+  userId String? @map("user_id") @db.Uuid
+  action String
+  entity String
+  entityId String? @map("entity_id") @db.Uuid
+  details Json?
+  occurredAt DateTime @default(now()) @map("occurred_at")
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  @@index([businessId, occurredAt])
+  @@map("audit_logs")
 }
 
 model StockTransaction {
@@ -182,7 +254,7 @@ model StockTransactionItem {
 
 model OtpCode {
   id           String     @id @default(uuid()) @db.Uuid
-  userId       String     @map("user_id") @db.Uuid
+  userId       String?    @map("user_id") @db.Uuid
   channel      OtpChannel
   destination  String
   codeHash     String     @map("code_hash")
@@ -190,10 +262,11 @@ model OtpCode {
   expiresAt    DateTime   @map("expires_at")
   usedAt       DateTime?  @map("used_at")
   attemptCount Int        @default(0) @map("attempt_count")
+  sendCount    Int        @default(1) @map("send_count")
   lastSentAt   DateTime   @default(now()) @map("last_sent_at")
   createdAt    DateTime   @default(now()) @map("created_at")
 
-  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user         User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, purpose, expiresAt])
   @@map("otp_codes")

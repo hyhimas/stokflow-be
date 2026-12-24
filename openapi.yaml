@@ -70,6 +70,10 @@ components:
         address:
           type: string
           example: Jl. Merdeka No. 10, Jakarta
+        logo_url:
+          type: string
+          nullable: true
+          example: https://cdn.example.com/logo.png
         status:
           type: string
           enum: [ACTIVE, INACTIVE, SUSPENDED]
@@ -158,6 +162,9 @@ components:
           example: 15000
         current_stock:
           type: integer
+        min_stock:
+          type: integer
+          minimum: 0
           example: 25
         status:
           type: string
@@ -416,6 +423,99 @@ paths:
       responses:
         200:
           description: Logout berhasil
+
+  /api/auth/otp/send:
+    post:
+      summary: Kirim kode OTP
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [destination, channel, purpose]
+              properties:
+                destination: { type: string, example: owner@example.com }
+                channel: { type: string, enum: [EMAIL, PHONE] }
+                purpose: { type: string, enum: [REGISTER, RESET_PASSWORD] }
+      responses:
+        200: { description: Kode dikirim bila alamat terdaftar }
+        429: { description: Batas kirim ulang tercapai }
+        503: { description: Layanan email belum dikonfigurasi }
+  /api/auth/otp/verify:
+    post:
+      summary: Verifikasi OTP enam digit
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [destination, code, purpose]
+              properties:
+                destination: { type: string }
+                code: { type: string, pattern: '^\\d{6}$' }
+                purpose: { type: string, enum: [REGISTER, RESET_PASSWORD] }
+      responses:
+        200: { description: OTP valid dan terpakai }
+        400: { description: Kode salah, kedaluwarsa, atau batas percobaan habis }
+  /api/auth/reset-password:
+    post:
+      summary: Reset password menggunakan OTP
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [destination, code, purpose, new_password]
+              properties:
+                destination: { type: string }
+                code: { type: string, pattern: '^\\d{6}$' }
+                purpose: { type: string, enum: [RESET_PASSWORD] }
+                new_password: { type: string, minLength: 8, format: password }
+      responses:
+        200: { description: Password direset dan semua token lama dicabut }
+        400: { description: OTP tidak valid }
+
+  /api/auth/change-password:
+    post:
+      summary: Ganti password saat login
+      tags: [Auth]
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string, format: password }
+                new_password: { type: string, minLength: 8, format: password }
+      responses:
+        200: { description: Password berubah dan seluruh sesi dicabut }
+        401: { description: Password saat ini salah atau token dicabut }
+  /api/auth/account:
+    delete:
+      summary: Hapus atau nonaktifkan akun
+      tags: [Auth]
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, format: password }
+      responses:
+        200: { description: Akun dinonaktifkan dan sesi dicabut }
+        401: { description: Password salah }
 
   /api/products:
     get:
@@ -784,7 +884,8 @@ paths:
     get:
       summary: Unduh Data Terbaru Cloud ke Penyimpanan Lokal HP (FR-18, FR-20)
       description: >
-        Mengambil master produk dan transaksi terbaru secara bertahap menggunakan cursor pagination
+        Mengambil master produk dan transaksi terbaru secara bertahap menggunakan cursor pagination,
+        serta kategori, pemasok, pesanan pembelian, batch, profil toko, staf, dan jejak audit.
         (cursor + has_more) agar aman terhadap batas payload dan timeout serverless Vercel.
       tags: [Sync]
       security:
@@ -830,6 +931,27 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/Product'
+                      business:
+                        type: object
+                        description: Profil toko termasuk logo_url
+                      staff:
+                        type: array
+                        items: { type: object }
+                      categories:
+                        type: array
+                        items: { type: object }
+                      suppliers:
+                        type: array
+                        items: { type: object }
+                      purchase_orders:
+                        type: array
+                        items: { type: object }
+                      batches:
+                        type: array
+                        items: { type: object }
+                      audit_logs:
+                        type: array
+                        items: { type: object }
                       transactions:
                         type: array
                         items:
@@ -848,8 +970,10 @@ paths:
     post:
       summary: Unggah Antrean Data Offline ke Cloud (FR-18, FR-19, FR-20)
       description: >
-        Mengirim antrean produk dan transaksi berstatus PENDING dari SQLite/Drift saat HP kembali online.
+        Mengirim antrean semua entity lokal (UUID dari HP) dari SQLite/Drift saat HP kembali online.
         Catatan: Saat memperbarui produk yang sudah ada, kolom current_stock tidak disentuh (stok hanya berubah lewat transaksi).
+        unit_cost_snapshot yang dikirim pada item transaksi disimpan; bila absen, server memakai cost_price produk.
+        Hanya OWNER yang dapat mengubah profil toko dan akun staf. Kegagalan per item dikembalikan di failed_items.
       tags: [Sync]
       security:
         - BearerAuth: []
@@ -860,6 +984,42 @@ paths:
             schema:
               type: object
               properties:
+                business:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    business_type: { type: string, nullable: true }
+                    address: { type: string, nullable: true }
+                    logo_url: { type: string, nullable: true }
+                staff:
+                  type: array
+                  description: Akun staf; password wajib saat membuat ID baru. Role selalu STAFF.
+                  items:
+                    type: object
+                    required: [id, name]
+                    properties:
+                      id: { type: string, format: uuid }
+                      name: { type: string }
+                      email: { type: string, format: email, nullable: true }
+                      phone: { type: string, nullable: true }
+                      password: { type: string, format: password, description: Wajib untuk akun staf baru }
+                      status: { type: string, enum: [ACTIVE, INACTIVE] }
+                      can_view_cost_price: { type: boolean }
+                categories:
+                  type: array
+                  items: { type: object, required: [id, name], properties: { id: { type: string, format: uuid }, name: { type: string }, deleted_at: { type: string, format: date-time, nullable: true } } }
+                suppliers:
+                  type: array
+                  items: { type: object, required: [id, name], properties: { id: { type: string, format: uuid }, name: { type: string }, phone: { type: string, nullable: true }, email: { type: string, nullable: true }, address: { type: string, nullable: true }, deleted_at: { type: string, format: date-time, nullable: true } } }
+                purchase_orders:
+                  type: array
+                  items: { type: object, required: [id], properties: { id: { type: string, format: uuid }, supplier_id: { type: string, format: uuid, nullable: true }, status: { type: string }, total: { type: number }, ordered_at: { type: string, format: date-time, nullable: true }, received_at: { type: string, format: date-time, nullable: true }, notes: { type: string, nullable: true } } }
+                batches:
+                  type: array
+                  items: { type: object, required: [id, product_id], properties: { id: { type: string, format: uuid }, product_id: { type: string, format: uuid }, batch_number: { type: string, nullable: true }, quantity: { type: integer }, expires_at: { type: string, format: date-time, nullable: true } } }
+                audit_logs:
+                  type: array
+                  items: { type: object, required: [id, action, entity], properties: { id: { type: string, format: uuid }, action: { type: string }, entity: { type: string }, entity_id: { type: string, format: uuid, nullable: true }, details: { type: object, nullable: true } } }
                 products:
                   type: array
                   items:

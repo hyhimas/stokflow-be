@@ -48,6 +48,9 @@ const authenticateJWT = async (req, res, next) => {
         errors: ['User not found'],
       });
     }
+    if ((decoded.tokenVersion ?? 0) !== user.tokenVersion) {
+      return res.status(401).json({ success: false, message: 'Sesi sudah dicabut. Silakan login kembali.' });
+    }
 
     if (user.status !== 'ACTIVE') {
       return res.status(403).json({
