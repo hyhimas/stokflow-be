@@ -459,7 +459,7 @@ paths:
                 code: { type: string, pattern: '^\\d{6}$' }
                 purpose: { type: string, enum: [REGISTER, RESET_PASSWORD] }
       responses:
-        200: { description: OTP valid dan terpakai }
+        200: { description: OTP valid; kode RESET_PASSWORD baru terpakai saat endpoint reset-password dipanggil }
         400: { description: Kode salah, kedaluwarsa, atau batas percobaan habis }
   /api/auth/reset-password:
     post:

@@ -299,12 +299,13 @@ const issueOtp = async (req, res, next) => {
   } catch (error) { next(error); }
 };
 
-const consumeOtp = async (destination, purpose, code) => {
+const consumeOtp = async (destination, purpose, code, consume = true) => {
   const user = await prisma.user.findFirst({ where: { email: destination } });
   const otp = await prisma.otpCode.findFirst({ where: { destination, purpose, usedAt: null, expiresAt: { gt: new Date() }, attemptCount: { lt: 5 } }, orderBy: { createdAt: 'desc' } });
   if (!otp) return null;
   const matches = await bcrypt.compare(code, otp.codeHash);
   if (!matches) { await prisma.otpCode.update({ where: { id: otp.id }, data: { attemptCount: { increment: 1 } } }); return null; }
+  if (!consume) return { user, otp };
   const consumed = await prisma.otpCode.updateMany({ where: { id: otp.id, usedAt: null }, data: { usedAt: new Date() } });
   return consumed.count ? { user, otp } : null;
 };
@@ -312,7 +313,7 @@ const consumeOtp = async (destination, purpose, code) => {
 const verifyOtp = async (req, res, next) => {
   try {
     const destination = req.body.destination.trim().toLowerCase();
-    const result = await consumeOtp(destination, req.body.purpose, req.body.code);
+    const result = await consumeOtp(destination, req.body.purpose, req.body.code, req.body.purpose !== 'RESET_PASSWORD');
     if (!result) return res.status(400).json({ success: false, message: 'Kode tidak valid atau sudah kedaluwarsa.' });
     if (req.body.purpose === 'REGISTER' && result.user) await prisma.user.update({ where: { id: result.user.id }, data: { isVerified: true, emailVerifiedAt: new Date() } });
     return res.json({ success: true, message: 'Kode berhasil diverifikasi.' });
